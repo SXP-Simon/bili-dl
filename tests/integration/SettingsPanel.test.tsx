@@ -4,10 +4,10 @@ import { SettingsPanel } from '../../src/components/SettingsPanel';
 
 vi.mock('$', () => ({
   GM_getValue: vi.fn((key: string, defaultVal: unknown) => {
-    if (key === 'bili_dl_settings') {
-      return {
-        subfolder: 'bili-dl',
-        autoTitleFolder: true,
+    if (key === 'bili_dl_download_settings') {
+      return JSON.stringify({
+        subfolder: '',
+        autoTitleFolder: false,
         alwaysAskSaveAs: false,
         enableCdnPriority: true,
         cdnPriorityOrder: ['mirrorcos', 'mirrorcosb', 'mirrorali', 'mirrorwcs', 'mirrorhw', 'mirror08c', 'upcdnws', 'bilivideo.com', 'mcdn', 'akamai'],
@@ -20,7 +20,7 @@ vi.mock('$', () => ({
         abdmEnabled: true,
         abdmPort: 15151,
         aria2Port: 6800,
-      };
+      });
     }
     return defaultVal;
   }),
@@ -39,9 +39,9 @@ describe('SettingsPanel Component & Keyboard Isolation Integration Tests', () =>
 
     // Check subfolder prefix and input
     expect(screen.getByText('~/Downloads/')).toBeInTheDocument();
-    const subfolderInput = screen.getByPlaceholderText('点击输入子目录名称 (如 bili-dl)') as HTMLInputElement;
+    const subfolderInput = screen.getByPlaceholderText('留空直存下载根目录 (推荐)，或输入如 bili-dl') as HTMLInputElement;
     expect(subfolderInput).toBeInTheDocument();
-    expect(subfolderInput.value).toBe('bili-dl');
+    expect(subfolderInput.value).toBe('');
 
     // Check port input with colon prefix
     expect(screen.getByText('AB Download Manager 监听端口：')).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe('SettingsPanel Component & Keyboard Isolation Integration Tests', () =>
       render(<SettingsPanel onClose={onClose} onShowToast={onShowToast} />);
     });
 
-    const subfolderInput = screen.getByPlaceholderText('点击输入子目录名称 (如 bili-dl)');
+    const subfolderInput = screen.getByPlaceholderText('留空直存下载根目录 (推荐)，或输入如 bili-dl');
 
     // Test ArrowLeft
     const arrowLeftEvent = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
@@ -87,7 +87,7 @@ describe('SettingsPanel Component & Keyboard Isolation Integration Tests', () =>
       render(<SettingsPanel onClose={onClose} onShowToast={onShowToast} />);
     });
 
-    const subfolderInput = screen.getByPlaceholderText('点击输入子目录名称 (如 bili-dl)');
+    const subfolderInput = screen.getByPlaceholderText('留空直存下载根目录 (推荐)，或输入如 bili-dl');
     fireEvent.change(subfolderInput, { target: { value: 'my-custom-folder' } });
     fireEvent.keyDown(subfolderInput, { key: 'Enter' });
 

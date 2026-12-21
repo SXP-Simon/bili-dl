@@ -6,8 +6,8 @@ import { GM_getValue, GM_setValue } from '$';
 import { DEFAULT_CDN_ORDER } from './cdn';
 
 export interface DownloadSettings {
-  subfolder: string; // 下载相对子目录 (默认 'bili-dl')
-  autoTitleFolder: boolean; // 是否自动以视频标题建立子目录 (默认 true)
+  subfolder: string; // 下载相对子目录 (默认 ''，留空走浏览器原生保存以确保文件名稳定)
+  autoTitleFolder: boolean; // 是否自动以视频标题建立子目录 (默认 false)
   alwaysAskSaveAs: boolean; // 每次下载是否弹出另存为对话框 (默认 false)
   enableCdnPriority: boolean; // 智能优选国内高速 CDN 节点 (默认 true)
   cdnPriorityOrder: string[]; // CDN 节点优先级排序列表 (ID 数组，靠前优先)
@@ -31,8 +31,8 @@ export interface DownloadSettings {
 }
 
 export const DEFAULT_SETTINGS: DownloadSettings = {
-  subfolder: 'bili-dl',
-  autoTitleFolder: true,
+  subfolder: '',
+  autoTitleFolder: false,
   alwaysAskSaveAs: false,
   enableCdnPriority: true,
   cdnPriorityOrder: [...DEFAULT_CDN_ORDER],
@@ -93,6 +93,65 @@ export function saveDownloadSettings(settings: DownloadSettings): void {
   } catch {}
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/g;
+const ILLEGAL_PATH_CHARS_RE = /[\\/:*?"<>|]/g;
+
+function truncateCodePoints(value: string, maxLength: number): string {
+  const chars = Array.from(value);
+  return chars.length > maxLength ? chars.slice(0, maxLength).join('') : value;
+}
+
+/**
+ * 清洗单个目录名或文件名主干，剔除跨平台非法字符、控制字符、末尾点/空格与 Windows 保留设备名
+ */
+export function sanitizePathSegment(segment: string, maxLength = 80): string {
+  let cleaned = segment
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(CONTROL_CHARS_RE, '')
+    .replace(ILLEGAL_PATH_CHARS_RE, '_')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .trim();
+
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return '';
+  }
+
+  cleaned = truncateCodePoints(cleaned, maxLength).replace(/[. ]+$/, '').trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return '';
+  }
+
+  if (WINDOWS_RESERVED_NAME_RE.test(cleaned)) {
+    cleaned = `_${cleaned}`;
+  }
+
+  return cleaned;
+}
+
+/**
+ * 清洗最终下载文件名（保留扩展名并限制主干长度，避免路径超长或非法字符导致浏览器忽略文件名）
+ */
+export function sanitizeFilename(filename: string, maxStemLength = 120): string {
+  const raw = filename.trim();
+  const lastDot = raw.lastIndexOf('.');
+  let stem = raw;
+  let ext = '';
+
+  if (lastDot > 0) {
+    const candidateExt = raw.slice(lastDot + 1);
+    if (/^[a-zA-Z0-9]{1,10}$/.test(candidateExt)) {
+      stem = raw.slice(0, lastDot);
+      ext = `.${candidateExt}`;
+    }
+  }
+
+  const safeStem = sanitizePathSegment(stem, maxStemLength) || 'bilibili_download';
+  return `${safeStem}${ext}`;
+}
+
 /**
  * 解析并生成最终文件在下载器中的相对路径
  */
@@ -100,18 +159,21 @@ export function resolveDownloadRelativePath(filename: string, videoTitle?: strin
   const settings = getDownloadSettings();
   const pathParts: string[] = [];
 
-  const cleanSub = settings.subfolder.trim().replace(/^[/\\]+|[/\\]+$/g, '');
-  if (cleanSub) {
-    pathParts.push(cleanSub);
+  const subSegments = settings.subfolder
+    .split(/[/\\]+/)
+    .map((part) => sanitizePathSegment(part, 80))
+    .filter(Boolean);
+  if (subSegments.length > 0) {
+    pathParts.push(...subSegments);
   }
 
   if (settings.autoTitleFolder && videoTitle) {
-    const cleanTitle = videoTitle.split('_P')[0].replace(/[\\/:*?"<>|]/g, '_').trim();
+    const cleanTitle = sanitizePathSegment(videoTitle.split('_P')[0] || '', 80);
     if (cleanTitle) {
       pathParts.push(cleanTitle);
     }
   }
 
-  pathParts.push(filename);
+  pathParts.push(sanitizeFilename(filename));
   return pathParts.join('/');
 }

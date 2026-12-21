@@ -196,7 +196,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, onShowToa
                     e.stopPropagation();
                   }
                 }}
-                placeholder="点击输入子目录名称 (如 bili-dl)"
+                placeholder="留空直存下载根目录 (推荐)，或输入如 bili-dl"
                 className="flex-1 min-w-0 px-3 py-1.5 bg-transparent text-foreground font-mono text-xs focus:outline-none placeholder:text-muted-foreground/50"
                 title="点击输入下载相对子目录名称"
               />
@@ -218,7 +218,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, onShowToa
           <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground leading-relaxed">
             <HelpCircle className="w-3.5 h-3.5 shrink-0 text-muted-foreground/70 mt-0.5" />
             <span>
-              浏览器下载器将自动在系统默认「下载 (Downloads)」目录中创建该子文件夹。按 <kbd className="px-1.5 py-0.5 rounded-md bg-muted text-foreground font-mono text-[10px] font-semibold border border-border/70 shadow-2xs">Ctrl + J</kbd> 在浏览器下载列表中点击「在文件夹中显示」即可直达。
+              留空且关闭下方分文件夹时，默认走浏览器原生保存（文件名最稳定，避免变成随机 UUID）。若填写子目录，需在 Tampermonkey 设置中将下载模式设为「浏览器 API」；按 <kbd className="px-1.5 py-0.5 rounded-md bg-muted text-foreground font-mono text-[10px] font-semibold border border-border/70 shadow-2xs">Ctrl + J</kbd> 可在下载列表中快速定位。
             </span>
           </div>
         </div>
@@ -231,7 +231,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, onShowToa
               <span className="font-semibold text-foreground">自动创建视频专属子文件夹</span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              开启后在子目录下自动为每个视频/剧集建立以标题命名的独立文件夹，批量下载更整齐。
+              开启后通过脚本管理器为每个视频建立以标题命名的独立子文件夹（需 Tampermonkey「浏览器 API」模式；若出现随机 UUID 文件名请关闭此项）。
             </p>
           </div>
 

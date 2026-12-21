@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GM_download } from '$';
 
 vi.mock('../../src/api/http', () => ({
@@ -15,8 +15,9 @@ vi.mock('../../src/media/muxer', () => ({
   }),
 }));
 
-import { downloadAndMuxMp4, downloadAudio } from '../../src/media/downloader';
+import { downloadAndMuxMp4, downloadAudio, saveBlobAsFile, directDownload } from '../../src/media/downloader';
 import { muxMp4 } from '../../src/media/muxer';
+import { DEFAULT_SETTINGS, resetDownloadSettings, saveDownloadSettings } from '../../src/utils/settings';
 import type { VideoStreamItem, AudioStreamItem } from '../../src/types';
 
 describe('Downloader Unit Tests', () => {
@@ -43,21 +44,32 @@ describe('Downloader Unit Tests', () => {
     bandwidth: 320000,
   };
 
+  let clickedAnchors: Array<{ href: string; download: string }> = [];
+  let clickSpy: ReturnType<typeof vi.spyOn>;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDownloadSettings();
+    clickedAnchors = [];
+    clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clickedAnchors.push({ href: this.href, download: this.download });
+    });
   });
 
-  it('should mux audio and video and name file without suffix when audio is provided', async () => {
+  afterEach(() => {
+    clickSpy.mockRestore();
+  });
+
+  it('should mux audio and video and use native anchor download with exact title by default', async () => {
     const progressUpdates: unknown[] = [];
     const onProgress = vi.fn((state) => progressUpdates.push(state));
 
     await downloadAndMuxMp4('测试视频', mockVideo, mockAudio, onProgress, 'test-trace');
 
     expect(muxMp4).toHaveBeenCalledTimes(1);
-    expect(GM_download).toHaveBeenCalledTimes(1);
-
-    const callArgs = (GM_download as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(callArgs.name).toMatch(/测试视频_1080P 高清_HEVC\.mp4$/);
+    expect(GM_download).not.toHaveBeenCalled();
+    expect(clickedAnchors).toHaveLength(1);
+    expect(clickedAnchors[0]?.download).toBe('测试视频_1080P 高清_HEVC.mp4');
 
     expect(onProgress).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -74,6 +86,7 @@ describe('Downloader Unit Tests', () => {
     await expect(downloadAndMuxMp4('损坏视频', mockVideo, mockAudio, progress))
       .rejects.toThrow('视频轨样本不完整');
     expect(GM_download).not.toHaveBeenCalled();
+    expect(clickedAnchors).toHaveLength(0);
     expect(progress).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
     expect(progress).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }));
   });
@@ -86,10 +99,9 @@ describe('Downloader Unit Tests', () => {
 
     // Should NOT call muxMp4 because there is no audio to mux
     expect(muxMp4).not.toHaveBeenCalled();
-    expect(GM_download).toHaveBeenCalledTimes(1);
-
-    const callArgs = (GM_download as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(callArgs.name).toMatch(/测试视频_1080P 高清_HEVC_仅画面\(无声\)\.mp4$/);
+    expect(GM_download).not.toHaveBeenCalled();
+    expect(clickedAnchors).toHaveLength(1);
+    expect(clickedAnchors[0]?.download).toBe('测试视频_1080P 高清_HEVC_仅画面(无声).mp4');
 
     expect(onProgress).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -100,15 +112,15 @@ describe('Downloader Unit Tests', () => {
     );
   });
 
-  it('should download pure audio and save as .m4a', async () => {
+  it('should download pure audio and save as .m4a via native anchor download by default', async () => {
     const progressUpdates: unknown[] = [];
     const onProgress = vi.fn((state) => progressUpdates.push(state));
 
     await downloadAudio('测试视频', mockAudio, onProgress, 'test-audio');
 
-    expect(GM_download).toHaveBeenCalledTimes(1);
-    const callArgs = (GM_download as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(callArgs.name).toMatch(/测试视频_320Kbps 高品质音轨\.m4a$/);
+    expect(GM_download).not.toHaveBeenCalled();
+    expect(clickedAnchors).toHaveLength(1);
+    expect(clickedAnchors[0]?.download).toBe('测试视频_320Kbps 高品质音轨.m4a');
 
     expect(onProgress).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -116,5 +128,59 @@ describe('Downloader Unit Tests', () => {
         progress: 100,
       })
     );
+  });
+
+  it('should use GM_download without HTTP headers when custom subfolder or title folder is enabled', async () => {
+    saveDownloadSettings({
+      ...DEFAULT_SETTINGS,
+      subfolder: 'bili-dl',
+      autoTitleFolder: true,
+    });
+
+    const blob = new Blob(['data'], { type: 'video/mp4' });
+    await saveBlobAsFile(blob, '测试视频_1080P 高清_HEVC.mp4', '测试视频');
+
+    expect(GM_download).toHaveBeenCalledTimes(1);
+    expect(clickedAnchors).toHaveLength(0);
+
+    const callArgs = (GM_download as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callArgs.name).toBe('bili-dl/测试视频/测试视频_1080P 高清_HEVC.mp4');
+    expect(callArgs.headers).toBeUndefined();
+  });
+
+  it('should fall back to native anchor download when GM_download reports an error, except user cancellation', async () => {
+    saveDownloadSettings({
+      ...DEFAULT_SETTINGS,
+      alwaysAskSaveAs: true,
+    });
+
+    const mockGm = GM_download as unknown as ReturnType<typeof vi.fn>;
+    mockGm.mockImplementationOnce((opts: { onerror?: (err: { error: string }) => void }) => {
+      opts.onerror?.({ error: 'not_whitelisted' });
+      return { abort: () => {} };
+    });
+
+    await saveBlobAsFile(new Blob(['data'], { type: 'video/mp4' }), '复仇者联盟10086.mp4', '复仇者联盟10086');
+    expect(clickedAnchors).toHaveLength(1);
+    expect(clickedAnchors[0]?.download).toBe('复仇者联盟10086.mp4');
+
+    // User cancellation should NOT trigger a surprise anchor download
+    clickedAnchors = [];
+    mockGm.mockImplementationOnce((opts: { onerror?: (err: { error: string }) => void }) => {
+      opts.onerror?.({ error: 'user_canceled' });
+      return { abort: () => {} };
+    });
+
+    await saveBlobAsFile(new Blob(['data'], { type: 'video/mp4' }), '复仇者联盟10086.mp4', '复仇者联盟10086');
+    expect(clickedAnchors).toHaveLength(0);
+  });
+
+  it('should pass Referer header and sanitized filename for remote directDownload', () => {
+    directDownload('https://i0.hdslb.com/bfs/archive/cover.jpg', '测试:封面....jpg');
+
+    expect(GM_download).toHaveBeenCalledTimes(1);
+    const callArgs = (GM_download as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callArgs.name).toBe('测试_封面.jpg');
+    expect(callArgs.headers).toEqual({ Referer: 'https://www.bilibili.com/' });
   });
 });

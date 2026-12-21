@@ -6,6 +6,7 @@ import { getErrorMessage, isAbortError } from '../utils/error';
 import {
   getDownloadSettings,
   resolveDownloadRelativePath,
+  sanitizeFilename,
 } from '../utils/settings';
 import type { VideoStreamItem, AudioStreamItem, DownloadProgress } from '../types';
 
@@ -13,58 +14,69 @@ function fallbackAnchorDownload(url: string, filename: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /**
- * 触发本地文件保存 (支持 GM_download 自定义子目录与另存为对话框)
+ * 触发本地文件保存
+ * - 默认优先使用浏览器原生 <a download> 下载本地 Blob：严格遵循文件名与后缀，
+ *   彻底避免不同脚本管理器（Tampermonkey Native 模式 / ScriptCat / Violentmonkey）或第三方扩展
+ *   在 GM_download(blob:) 通道下丢失 name 退化为随机 UUID 文件名的问题。
+ * - 仅当用户显式配置了自定义子目录 / 自动视频子文件夹 / 另存为确认框时，才通过 GM_download 投递。
  */
 export async function saveBlobAsFile(blob: Blob, filename: string, videoTitle?: string): Promise<void> {
   const settings = getDownloadSettings();
-
-  // 使用 GM_download（支持传递子目录路径与 saveAs 另存为对话框）
-  // 针对小文本文件（.srt 与 .ass）：若未配置自定义子目录且未启用另存为弹窗，优先走原生 <a> 标签下载，
-  // 彻底绕开油猴（Tampermonkey）默认的扩展名白名单拦截（防止被强制篡改或追加为 .txt）
-  const ext = filename.split('.').pop()?.toLowerCase();
-  const isSubtitleOrDanmaku = ext === 'srt' || ext === 'ass';
-  const hasCustomSubpath = Boolean(settings.subfolder.trim() || (settings.autoTitleFolder && videoTitle));
-
-  const relativePath = resolveDownloadRelativePath(filename, videoTitle);
+  const safeFilename = sanitizeFilename(filename);
+  const relativePath = resolveDownloadRelativePath(safeFilename, videoTitle);
+  const needsGmDownload = relativePath.includes('/') || settings.alwaysAskSaveAs;
   const blobUrl = URL.createObjectURL(blob);
 
-  if (typeof GM_download !== 'undefined' && (!isSubtitleOrDanmaku || hasCustomSubpath || settings.alwaysAskSaveAs)) {
+  if (typeof GM_download !== 'undefined' && needsGmDownload) {
     try {
       GM_download({
         url: blobUrl,
         name: relativePath,
         saveAs: settings.alwaysAskSaveAs,
-        headers: {
-          'Referer': 'https://www.bilibili.com/',
-        },
         onload: () => {
           setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
         },
-        onerror: () => {
-          fallbackAnchorDownload(blobUrl, filename);
+        onerror: (err) => {
+          const reason = err?.error?.toLowerCase() || '';
+          if (reason === 'user_canceled' || reason === 'aborted') {
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+            return;
+          }
+          logger.warn('Downloader', `GM_download 保存失败 (${err?.error || 'unknown'})，回退浏览器原生下载`, {
+            relativePath,
+          });
+          fallbackAnchorDownload(blobUrl, safeFilename);
+        },
+        ontimeout: () => {
+          logger.warn('Downloader', 'GM_download 保存超时，回退浏览器原生下载', { relativePath });
+          fallbackAnchorDownload(blobUrl, safeFilename);
         },
       });
       return;
-    } catch {}
+    } catch {
+      // Fall through to native anchor download
+    }
   }
 
-  // 3. 原生 <a> 标签兜底下载（浏览器原生严格遵循 a.download 的文件名与后缀）
-  fallbackAnchorDownload(blobUrl, filename);
+  // 浏览器原生 <a> 标签下载（同源 blob: 严格遵循 a.download 文件名与后缀）
+  fallbackAnchorDownload(blobUrl, safeFilename);
 }
 
 /**
- * 直接下载文件（支持 GM_download 防盗链快速静默下载与自定义子路径）
+ * 直接下载远程文件（支持 GM_download 防盗链快速静默下载与自定义子路径）
  */
 export function directDownload(url: string, filename: string, videoTitle?: string): void {
   const settings = getDownloadSettings();
-  const relativePath = resolveDownloadRelativePath(filename, videoTitle);
+  const safeFilename = sanitizeFilename(filename);
+  const relativePath = resolveDownloadRelativePath(safeFilename, videoTitle);
 
   if (typeof GM_download !== 'undefined') {
     GM_download({
