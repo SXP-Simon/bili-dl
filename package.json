@@ -1,7 +1,7 @@
 {
   "name": "bili-dl",
   "private": true,
-  "version": "1.5.4",
+  "version": "1.5.5-beta.1",
   "author": "SXP-Simon",
   "license": "MIT",
   "type": "module",
